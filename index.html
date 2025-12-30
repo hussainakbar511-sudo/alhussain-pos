@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ur">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Al Hussain Karakuri - POS</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-database-compat.js"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        :root { --primary: #2c3e50; --accent: #2980b9; --success: #27ae60; --danger: #e74c3c; --bg: #ecf0f1; }
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; direction: rtl; background: var(--bg); display: flex; flex-direction: column; height: 100vh; }
+        .header { background: var(--primary); color: white; padding: 15px 20px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.2); }
+        .nav-btns button { background: var(--accent); color: white; border: none; padding: 10px 15px; border-radius: 8px; cursor: pointer; font-weight: bold; margin-left: 10px; }
+        .main-wrapper { display: flex; flex: 1; overflow: hidden; }
+        .content-area { flex: 1; padding: 20px; overflow-y: auto; }
+        #reader { width: 100%; max-width: 400px; margin: 10px auto; border-radius: 15px; overflow: hidden; border: 3px solid var(--accent); }
+        .grid-container { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px; }
+        .p-card { background: white; border-radius: 12px; padding: 10px; text-align: center; border: 1px solid #ddd; box-shadow: 0 4px 6px rgba(0,0,0,0.05); cursor: pointer; }
+        .p-card img { width: 100%; height: 120px; object-fit: cover; border-radius: 8px; }
+        .cart-sidebar { width: 320px; background: white; border-right: 2px solid #ddd; display: flex; flex-direction: column; padding: 15px; }
+        .cart-items { flex: 1; overflow-y: auto; }
+        .btn-full { width: 100%; padding: 12px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; color: white; margin-top: 10px; }
+        .hidden { display: none !important; }
+        input { width: 100%; padding: 10px; margin: 5px 0; border-radius: 5px; border: 1px solid #ccc; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h2 style="margin:0;">AL HUSSAIN KARAKURI</h2>
+    <div class="nav-btns">
+        <button onclick="showTab('pos')">Billing</button>
+        <button onclick="adminAuth('stock')" style="background:#7f8c8d;">Stock</button>
+        <button onclick="adminAuth('reports')" style="background:#16a085;">Reports</button>
+    </div>
+</div>
+
+<div class="main-wrapper">
+    <div class="content-area">
+        <div id="posTab">
+            <div style="background:white; padding:15px; border-radius:15px; margin-bottom:15px;">
+                <div id="reader"></div>
+                <input type="text" id="searchBox" placeholder="Maal ka naam ya QR..." oninput="renderPOS()">
+            </div>
+            <div class="grid-container" id="posGrid"></div>
+        </div>
+
+        <div id="stockTab" class="hidden">
+            <div style="background:white; padding:20px; border-radius:12px;">
+                <h3>Naya Maal Shamil Karein</h3>
+                <input type="text" id="itemName" placeholder="Item ka Naam">
+                <input type="number" id="buyPrice" placeholder="Khareed Rate">
+                <input type="number" id="sellPrice" placeholder="Farokht Rate">
+                <input type="number" id="itemQty" placeholder="Tadaad (Qty)">
+                <input type="file" id="itemPhoto" accept="image/*">
+                <button class="btn-full" style="background:var(--accent);" onclick="uploadProduct()">Save Karein</button>
+            </div>
+            <hr>
+            <div class="grid-container" id="adminStockGrid"></div>
+        </div>
+
+        <div id="reportsTab" class="hidden">
+            <div style="background:white; padding:20px; border-radius:12px; text-align:center;">
+                <h2>Aaj ki Kamai</h2>
+                <h3 style="color:var(--accent);">Kul Sale: Rs. <span id="totalSaleAmt">0</span></h3>
+                <h2 style="color:var(--success);">Saafi Munafa: Rs. <span id="totalProfitAmt">0</span></h2>
+            </div>
+        </div>
+    </div>
+
+    <div class="cart-sidebar">
+        <h3>🛒 Bill List</h3>
+        <div class="cart-items" id="cartDisplay"></div>
+        <div style="border-top:2px solid #eee; padding-top:10px;">
+            <h2 style="margin:0;">Total: Rs. <span id="grandTotal">0</span></h2>
+            <button class="btn-full" style="background:var(--success); font-size:18px;" onclick="finalizeSale()">PROCESS & PRINT</button>
+            <button class="btn-full" style="background:var(--danger); padding:5px; font-size:12px;" onclick="clearCart()">Clear Bill</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    const firebaseConfig = {
+        apiKey: "AIzaSyDM_rDAaIMWoEzxsWx9SMbNfFpmWmxXr0M",
+        authDomain: "rehan-22d1b.firebaseapp.com",
+        databaseURL: "https://rehan-22d1b-default-rtdb.firebaseio.com",
+        projectId: "rehan-22d1b",
+        storageBucket: "rehan-22d1b.firebasestorage.app",
+        messagingSenderId: "810332819276",
+        appId: "1:810332819276:web:b2edfbb59927cbfc2009e9"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    let cart = [];
+    let allProducts = {};
+
+    let html5QrCode;
+
+    function startScanner() {
+        if(!html5QrCode) html5QrCode = new Html5Qrcode("reader");
+        html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, (decodedText) => {
+            searchByQR(decodedText);
+        }).catch(err => console.log("Scanner Error"));
+    }
+
+    function searchByQR(code) {
+        for (let id in allProducts) {
+            if (allProducts[id].code === code) {
+                addToCart(id);
+                break;
+            }
+        }
+    }
+
+    db.ref('products').on('value', (snap) => {
+        allProducts = snap.val() || {};
+        renderPOS();
+        renderAdminStock();
+    });
+
+    function renderPOS() {
+        const grid = document.getElementById('posGrid');
+        const search = document.getElementById('searchBox').value.toLowerCase();
+        grid.innerHTML = "";
+        for(let id in allProducts) {
+            const i = allProducts[id];
+            if(!search || i.name.toLowerCase().includes(search)) {
+                grid.innerHTML += `
+                    <div class="p-card" onclick="addToCart('${id}')">
+                        <img src="${i.img || 'https://via.placeholder.com/150'}">
+                        <h4>${i.name}</h4>
+                        <div style="color:var(--success); font-weight:bold;">Rs. ${i.sell}</div>
+                        <small>Stock: ${i.qty}</small>
+                    </div>`;
+            }
+        }
+    }
+
+    function renderAdminStock() {
+        const grid = document.getElementById('adminStockGrid');
+        grid.innerHTML = "";
+        for(let id in allProducts) {
+            const i = allProducts[id];
+            grid.innerHTML += `
+                <div class="p-card">
+                    <h4>${i.name}</h4>
+                    <p>Buy: ${i.buy} | Sell: ${i.sell}</p>
+                    <p>Stock: ${i.qty}</p>
+                    <button onclick="deleteProduct('${id}')" style="background:red; color:white; border:none; border-radius:5px; padding:5px;">Mitaein</button>
+                </div>`;
+        }
+    }
+
+    function addToCart(id) {
+        const p = allProducts[id];
+        if(p.qty <= 0) { alert("Stock khatam hai!"); return; }
+        cart.push({id, name: p.name, buy: p.buy, sell: p.sell});
+        updateCartDisplay();
+    }
+
+    function updateCartDisplay() {
+        let total = 0;
+        document.getElementById('cartDisplay').innerHTML = cart.map((c, index) => {
+            total += parseInt(c.sell);
+            return `<div style="display:flex;justify-content:space-between;padding:5px;border-bottom:1px solid #eee;">
+                <span>${c.name}</span><b>${c.sell}</b>
+            </div>`;
+        }).join('');
+        document.getElementById('grandTotal').innerText = total;
+    }
+
+    function finalizeSale() {
+        if(cart.length === 0) return;
+        let saleT = 0; let profitT = 0;
+        cart.forEach(item => {
+            saleT += parseInt(item.sell);
+            profitT += (parseInt(item.sell) - parseInt(item.buy));
+            db.ref('products/' + item.id).update({ qty: allProducts[item.id].qty - 1 });
+        });
+        const today = new Date().toISOString().slice(0, 10);
+        db.ref('reports/' + today).transaction((curr) => {
+            if(!curr) curr = { sale: 0, profit: 0 };
+            curr.sale += saleT; curr.profit += profitT;
+            return curr;
+        });
+        alert("Bill Processed! Total: Rs. " + saleT);
+        cart = []; updateCartDisplay();
+    }
+
+    async function uploadProduct() {
+        const name = document.getElementById('itemName').value;
+        const buy = document.getElementById('buyPrice').value;
+        const sell = document.getElementById('sellPrice').value;
+        const qty = document.getElementById('itemQty').value;
+        const file = document.getElementById('itemPhoto').files[0];
+        const code = "ALH-" + Math.floor(1000 + Math.random() * 9000);
+        if(!name || !sell || !buy) { alert("Details bharein!"); return; }
+        let img = "";
+        if(file) img = await new Promise(r => { const rd = new FileReader(); rd.onload=()=>r(rd.result); rd.readAsDataURL(file); });
+        db.ref('products').push().set({ name, buy, sell, qty, img, code });
+        alert("Item Save Ho Gaya!");
+        document.getElementById('itemName').value = "";
+    }
+
+    function showTab(tab) {
+        ['posTab', 'stockTab', 'reportsTab'].forEach(t => document.getElementById(t).classList.add('hidden'));
+        document.getElementById(tab + 'Tab').classList.remove('hidden');
+        if(tab === 'pos') startScanner();
+        if(tab === 'reports') {
+            const today = new Date().toISOString().slice(0, 10);
+            db.ref('reports/' + today).on('value', snap => {
+                const data = snap.val() || { sale: 0, profit: 0 };
+                document.getElementById('totalSaleAmt').innerText = data.sale;
+                document.getElementById('totalProfitAmt').innerText = data.profit;
+            });
+        }
+    }
+
+    function adminAuth(tab) {
+        let p = prompt("Password likhein (Default: 1234):");
+        if(p === "1234") showTab(tab);
+        else alert("Galat Password!");
+    }
+
+    function deleteProduct(id) { if(confirm("Kya aap ise mitana chahte hain?")) db.ref('products/' + id).remove(); }
+    function clearCart() { cart = []; updateCartDisplay(); }
+
+    window.onload = startScanner;
+</script>
+</body>
+</html>
